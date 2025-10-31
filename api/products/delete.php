@@ -6,6 +6,7 @@ require_once '../../helpers/cors.php';
 require_once '../../config/database.php';
 require_once '../../models/Product.php';
 require_once '../../helpers/response.php';
+require_once '../../middleware/authenticate.php';
 
 // ตรวจสอบ HTTP method - ต้องเป็น DELETE เท่านั้น
 if ($_SERVER['REQUEST_METHOD'] !== 'DELETE') {
@@ -15,6 +16,12 @@ if ($_SERVER['REQUEST_METHOD'] !== 'DELETE') {
 // เชื่อมต่อ database
 $database = new Database();
 $db = $database->connect();
+
+// ✅ ตรวจสอบ Authentication (ต้อง login)
+$user = authenticate($db);
+
+// 🔒 ถ้าต้องการให้เฉพาะ admin ลบได้ เพิ่มบรรทัดนี้
+requireAdmin($user);
 
 // สร้าง object
 $product = new Product($db);

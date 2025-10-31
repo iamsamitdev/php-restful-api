@@ -9,9 +9,8 @@
 6. [การเชื่อมต่อฐานข้อมูล](#การเชื่อมต่อฐานข้อมูล)
 7. [สร้าง REST API CRUD](#สร้าง-rest-api-crud)
 8. [การทดสอบด้วย Postman และ cURL](#การทดสอบด้วย-postman-และ-curl)
-9. [Error Handling](#error-handling)
-10. [Authentication](#authentication)
-11. [Best Practices](#best-practices)
+9. [Authentication](#authentication)
+10. [Best Practices](#best-practices)
 
 ---
 
@@ -66,7 +65,7 @@
 
 ## โครงสร้างโปรเจ็กต์
 
-### โครงสร้างแบบง่าย
+### โครงสร้างแบบง่าย (แนะนำ)
 
 ```
 php-restful-api/
@@ -75,6 +74,9 @@ php-restful-api/
 ├── models/
 │   └── Product.php           # Model สำหรับ products
 ├── api/
+│   ├── auth/
+│   │   ├── login.php        # POST login
+│   │   └── register.php     # POST register
 │   ├── products/
 │   │   ├── index.php        # GET all, POST create
 │   │   ├── read.php         # GET single
@@ -82,12 +84,15 @@ php-restful-api/
 │   │   └── delete.php       # DELETE
 │   └── .htaccess            # URL rewriting
 ├── helpers/
-│   ├── response.php         # Helper functions
+│   ├── auth.php             # Authentication functions
+│   ├── response.php         # JSON response functions
 │   └── cors.php             # CORS headers
+├── middleware/
+│   └── authenticate.php     # Authentication middleware
 └── .htaccess                # Redirect to api/
 ```
 
-### โครงสร้างแบบซับซ้อน (แนะนำ)
+### โครงสร้างแบบซับซ้อน 
 
 ```
 php-restful-api/
@@ -459,11 +464,29 @@ AddDefaultCharset UTF-8
  * ส่ง JSON response พร้อม HTTP status code
  */
 function sendJsonResponse($data, $statusCode = 200) {
+    // ตั้งค่า HTTP status code
     http_response_code($statusCode);
+
+    // ตั้งค่า Content-Type เป็น application/json
     header('Content-Type: application/json');
+
+    // ส่งข้อมูลในรูปแบบ JSON ที่อ่านง่ายและรองรับ Unicode เต็มรูปแบบ
+    // ใช้ json_encode() เพื่อแปลงข้อมูลเป็น JSON
+    // ใช้ JSON_PRETTY_PRINT เพื่อให้อ่านง่าย และ JSON_UNESCAPED_UNICODE เพื่อรองรับ Unicode
     echo json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE);
+
+    // หยุดการทำงานของสคริปต์หลังจากส่ง response
     exit;
 }
+
+// ทดสอบการทำงานของฟังก์ชัน
+// $responseData = [
+//     'status' => 'success',
+//     'message' => 'Data retrieved successfully',
+//     'data' => null,
+// ];
+
+// sendJsonResponse($responseData, 200);
 
 /**
  * Response สำเร็จ
@@ -481,6 +504,13 @@ function success($message = '', $data = null, $statusCode = 200) {
     sendJsonResponse($response, $statusCode);
 }
 
+// ทดสอบการทำงานของฟังก์ชัน success
+// success(
+//     'Data retrieved successfully', 
+//     ['id' => 1, 'name' => 'John Doe'],
+//     200
+// );
+
 /**
  * Response ผิดพลาด
  */
@@ -490,12 +520,20 @@ function error($message = '', $errors = null, $statusCode = 400) {
         'message' => $message
     ];
     
+    // เพิ่มรายละเอียดข้อผิดพลาดถ้ามี
     if ($errors !== null) {
         $response['errors'] = $errors;
     }
     
     sendJsonResponse($response, $statusCode);
 }
+
+// ทดสอบการทำงานของฟังก์ชัน error
+// error(
+//     'Invalid request', 
+//     ['field' => 'This field is required'], 
+//     422
+// );
 
 /**
  * Response 404 Not Found
@@ -504,6 +542,9 @@ function notFound($message = 'Resource not found') {
     error($message, null, 404);
 }
 
+// ทดสอบการทำงานของฟังก์ชัน notFound
+// notFound('The requested item does not exist');
+
 /**
  * Response 401 Unauthorized
  */
@@ -511,40 +552,21 @@ function unauthorized($message = 'Unauthorized access') {
     error($message, null, 401);
 }
 
+// ทดสอบการทำงานของฟังก์ชัน unauthorized
+// unauthorized('You must be logged in to access this resource');
+
 /**
  * Response 422 Validation Error
  */
 function validationError($errors, $message = 'Validation failed') {
     error($message, $errors, 422);
 }
-```
 
-### ตัวอย่างการใช้งาน
-
-```php
-<?php
-require_once '../helpers/response.php';
-
-// Success with data
-success('Products retrieved successfully', [
-    ['id' => 1, 'name' => 'Product 1'],
-    ['id' => 2, 'name' => 'Product 2']
-]);
-
-// Success with 201 status
-success('Product created successfully', ['id' => 3], 201);
-
-// Error 400
-error('Invalid input data');
-
-// Not Found 404
-notFound('Product not found');
-
-// Validation Error 422
-validationError([
-    'name' => 'Name is required',
-    'price' => 'Price must be greater than 0'
-]);
+// ทดสอบการทำงานของฟังก์ชัน validationError
+// validationError(
+//     ['email' => 'Invalid email address'],
+//     'Please correct the errors'
+// );
 ```
 
 ---
@@ -555,7 +577,6 @@ validationError([
 
 ```php
 <?php
-
 class Database {
     private $host = 'localhost';
     private $db_name = 'rest_api_db';
@@ -583,7 +604,7 @@ class Database {
                 
             } catch(PDOException $e) {
                 echo 'Connection Error: ' . $e->getMessage();
-                die();
+                exit;
             }
         }
         
@@ -597,6 +618,22 @@ class Database {
         $this->conn = null;
     }
 }
+
+// ทดสอบการเชื่อมต่อฐานข้อมูล
+// $database = new Database();
+// $db = $database->connect();
+
+// อ่านข้อมูลตัวอย่าง
+// $query = 'SELECT * FROM products';
+// $stmt = $db->prepare($query);
+// $stmt->execute();
+// $results = $stmt->fetchAll();
+
+// แสดงผลข้อมูลตัวอย่าง
+// echo json_encode($results);
+
+// ปิดการเชื่อมต่อ
+// $database->disconnect();
 ```
 
 ### สร้างตาราง Database
@@ -650,7 +687,6 @@ CREATE TABLE IF NOT EXISTS users (
 
 ```php
 <?php
-
 class Product {
     private $conn;
     private $table = 'products';
@@ -675,11 +711,13 @@ class Product {
      * ดึงข้อมูลสินค้าทั้งหมด
      */
     public function getAll($page = 1, $limit = 10) {
+
+        // คำนวณค่า offset สำหรับการแบ่งหน้า
         $offset = ($page - 1) * $limit;
         
         $query = "SELECT * FROM {$this->table} 
                   WHERE is_active = 1 
-                  ORDER BY created_at DESC 
+                  ORDER BY id DESC 
                   LIMIT :limit OFFSET :offset";
         
         $stmt = $this->conn->prepare($query);
@@ -736,13 +774,17 @@ class Product {
     public function search($keyword) {
         $query = "SELECT * FROM {$this->table} 
                   WHERE is_active = 1 
-                  AND (name LIKE :keyword OR description LIKE :keyword OR category LIKE :keyword)
+                  AND (name LIKE ? OR description LIKE ? OR category LIKE ?)
                   ORDER BY created_at DESC";
         
-        $keyword = "%{$keyword}%";
+        // เตรียม keyword สำหรับการค้นหาแบบ LIKE
+        $searchTerm = "%{$keyword}%";
+        
         $stmt = $this->conn->prepare($query);
-        $stmt->bindParam(':keyword', $keyword);
-        $stmt->execute();
+        
+        // ใช้ positional parameters (?) แทน named parameters (:keyword)
+        // เพราะใช้ค่าเดียวกันหลายจุด ต้อง bind แต่ละตำแหน่ง
+        $stmt->execute([$searchTerm, $searchTerm, $searchTerm]);
         
         return $stmt->fetchAll();
     }
@@ -758,7 +800,14 @@ class Product {
         
         $stmt = $this->conn->prepare($query);
         
-        // Sanitize
+        // Sanitize คือการลบโค้ดที่ไม่ปลอดภัยออกจากข้อมูลที่รับมา
+        // เช่น การลบแท็ก HTML หรือสัญลักษณ์พิเศษ
+        // เพื่อป้องกันการโจมตีแบบ XSS (Cross-Site Scripting)
+        // และ SQL Injection
+        // ตัวอย่างเช่น: <script>alert('XSS');</script>
+        // จะถูกแปลงเป็น &lt;script&gt;alert('XSS');&lt;/script&gt; ซึ่งไม่สามารถทำงานได้ ในเบราว์เซอร์
+        // strip_tags() ลบแท็ก HTML ออก
+        // htmlspecialchars() แปลงสัญลักษณ์พิเศษเป็น HTML entities
         $this->name = htmlspecialchars(strip_tags($this->name));
         $this->description = htmlspecialchars(strip_tags($this->description));
         $this->price = htmlspecialchars(strip_tags($this->price));
@@ -847,14 +896,20 @@ class Product {
     public function validate() {
         $errors = [];
         
+        // ตรวจสอบชื่อสินค้า
+        // ชื่อสินค้าต้องไม่ว่างเปล่าและมีความยาวอย่างน้อย 3 ตัวอักษร
         if (empty($this->name) || strlen($this->name) < 3) {
             $errors['name'] = 'Name must be at least 3 characters';
         }
         
+        // ตรวจสอบราคาสินค้า
+        // ราคาสินค้าต้องเป็นตัวเลขบวกเท่านั้น
         if (empty($this->price) || !is_numeric($this->price) || $this->price < 0) {
             $errors['price'] = 'Price must be a positive number';
         }
         
+        // ตรวจสอบสต็อกสินค้า
+        // สต็อกสินค้าต้องเป็นตัวเลขบวกเท่านั้น
         if (isset($this->stock) && (!is_numeric($this->stock) || $this->stock < 0)) {
             $errors['stock'] = 'Stock must be a positive number';
         }
@@ -862,17 +917,23 @@ class Product {
         return $errors;
     }
 }
+
+// ทดสอบการใช้งานคลาส Product
+// $db = new PDO(
+//     'mysql:host=localhost;dbname=rest_api_db', 'root', '', [PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+// $product = new Product($db);
+// $products = $product->getAll(1, 5);
+// echo json_encode($products);
 ```
 
 ### api/products/index.php (GET all & POST create)
 
 ```php
 <?php
-header('Content-Type: application/json');
-header('Access-Control-Allow-Origin: *');
-header('Access-Control-Allow-Methods: GET, POST');
-header('Access-Control-Allow-Headers: Content-Type');
 
+header('Access-Control-Allow-Methods: GET, POST');
+
+require_once '../../helpers/cors.php';
 require_once '../../config/database.php';
 require_once '../../models/Product.php';
 require_once '../../helpers/response.php';
@@ -940,7 +1001,10 @@ function handleGetAll($product) {
  * POST - สร้างสินค้าใหม่
  */
 function handleCreate($product) {
-    // รับข้อมูล JSON
+
+    // รับข้อมูล JSON จาก body ของ request 
+    // file_get_contents('php://input') จะอ่านข้อมูลดิบทั้งหมดที่ส่งมา
+    // true ใน json_decode() จะทำให้ได้ array แทนที่จะเป็น object 
     $data = json_decode(file_get_contents('php://input'), true);
     
     if (!$data) {
@@ -974,16 +1038,26 @@ function handleCreate($product) {
         error('Failed to create product', null, 500);
     }
 }
+
+// ตัวอย่าง Payload สำหรับสร้างสินค้าใหม่
+// {
+//     "name": "JBL Speaker",
+//     "description": "High quality portable speaker",
+//     "price": 29.99,
+//     "category": "Electronics",
+//     "stock": 12,
+//     "image": "http://example.com/images/sample-product.jpg"
+// }
 ```
 
 ### api/products/read.php (GET single)
 
 ```php
 <?php
-header('Content-Type: application/json');
-header('Access-Control-Allow-Origin: *');
-header('Access-Control-Allow-Methods: GET');
 
+header('Access-Control-Allow-Methods: GET, OPTIONS');
+
+require_once '../../helpers/cors.php';
 require_once '../../config/database.php';
 require_once '../../models/Product.php';
 require_once '../../helpers/response.php';
@@ -1024,14 +1098,18 @@ if ($product->getById($id)) {
 
 ```php
 <?php
-header('Content-Type: application/json');
-header('Access-Control-Allow-Origin: *');
-header('Access-Control-Allow-Methods: PUT, PATCH');
-header('Access-Control-Allow-Headers: Content-Type');
 
+header('Access-Control-Allow-Methods: PUT, PATCH');
+
+require_once '../../helpers/cors.php';
 require_once '../../config/database.php';
 require_once '../../models/Product.php';
 require_once '../../helpers/response.php';
+
+// ตรวจสอบ HTTP method - ต้องเป็น PUT หรือ PATCH เท่านั้น
+if ($_SERVER['REQUEST_METHOD'] !== 'PUT' && $_SERVER['REQUEST_METHOD'] !== 'PATCH') {
+    error('Method not allowed', null, 405);
+}
 
 // เชื่อมต่อ database
 $database = new Database();
@@ -1083,20 +1161,36 @@ if ($product->update()) {
 } else {
     error('Failed to update product', null, 500);
 }
+
+// ตัวอย่าง Payload สำหรับทดสอบผ่าน Postman หรือ curl
+/*
+{
+    "name": "Updated Product Name",
+    "description": "Updated description",
+    "price": 29.99,
+    "category": "Updated Category",
+    "stock": 50,
+    "image": "updated_image.jpg"
+}
+*/
 ```
 
 ### api/products/delete.php (DELETE)
 
 ```php
 <?php
-header('Content-Type: application/json');
-header('Access-Control-Allow-Origin: *');
-header('Access-Control-Allow-Methods: DELETE');
-header('Access-Control-Allow-Headers: Content-Type');
 
+header('Access-Control-Allow-Methods: DELETE');
+
+require_once '../../helpers/cors.php';
 require_once '../../config/database.php';
 require_once '../../models/Product.php';
 require_once '../../helpers/response.php';
+
+// ตรวจสอบ HTTP method - ต้องเป็น DELETE เท่านั้น
+if ($_SERVER['REQUEST_METHOD'] !== 'DELETE') {
+    error('Method not allowed', null, 405);
+}
 
 // เชื่อมต่อ database
 $database = new Database();
@@ -1138,7 +1232,7 @@ function setCorsHeaders() {
     header('Access-Control-Allow-Origin: *');
     
     // HTTP methods ที่อนุญาต
-    header('Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    // header('Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS');
     
     // Headers ที่อนุญาต
     header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Requested-With');
@@ -1474,122 +1568,21 @@ Invoke-RestMethod -Uri "http://localhost/php-restful-api/api/products/1" -Method
 
 ---
 
-## Error Handling
-
-### helpers/error_handler.php
-
-```php
-<?php
-
-/**
- * ตั้งค่า Error Handler
- */
-function setupErrorHandler() {
-    // ปิด error display (ไม่แสดง error ให้ user เห็น)
-    ini_set('display_errors', 0);
-    
-    // เปิด error logging
-    ini_set('log_errors', 1);
-    ini_set('error_log', __DIR__ . '/../logs/error.log');
-    
-    // Custom error handler
-    set_error_handler(function($errno, $errstr, $errfile, $errline) {
-        $error = [
-            'type' => $errno,
-            'message' => $errstr,
-            'file' => $errfile,
-            'line' => $errline,
-            'time' => date('Y-m-d H:i:s')
-        ];
-        
-        error_log(json_encode($error));
-        
-        // ส่ง response error แบบ generic
-        http_response_code(500);
-        header('Content-Type: application/json');
-        echo json_encode([
-            'success' => false,
-            'message' => 'Internal server error'
-        ]);
-        
-        exit;
-    });
-    
-    // Custom exception handler
-    set_exception_handler(function($exception) {
-        $error = [
-            'message' => $exception->getMessage(),
-            'file' => $exception->getFile(),
-            'line' => $exception->getLine(),
-            'trace' => $exception->getTraceAsString(),
-            'time' => date('Y-m-d H:i:s')
-        ];
-        
-        error_log(json_encode($error));
-        
-        http_response_code(500);
-        header('Content-Type: application/json');
-        echo json_encode([
-            'success' => false,
-            'message' => 'Internal server error'
-        ]);
-        
-        exit;
-    });
-}
-
-setupErrorHandler();
-```
-
-### Try-Catch Pattern
-
-```php
-<?php
-try {
-    // เชื่อมต่อ database
-    $database = new Database();
-    $db = $database->connect();
-    
-    // ดำเนินการ
-    $product = new Product($db);
-    $products = $product->getAll();
-    
-    success('Success', $products);
-    
-} catch (PDOException $e) {
-    // Database error
-    error_log('Database Error: ' . $e->getMessage());
-    error('Database connection failed', null, 500);
-    
-} catch (Exception $e) {
-    // General error
-    error_log('Error: ' . $e->getMessage());
-    error('Something went wrong', null, 500);
-}
-```
-
----
-
 ## Authentication
 
 ### การสร้าง Authentication พื้นฐานด้วย JWT
 
-#### ติดตั้ง JWT Library (ถ้าใช้ Composer)
-
-```bash
-composer require firebase/php-jwt
-```
-
-#### หรือใช้ Simple Token (ไม่ใช้ JWT)
+#### หรือใช้ Simple Token
 
 **helpers/auth.php**
 
 ```php
 <?php
+// require_once '../config/database.php';
 
 class Auth {
     private $db;
-    private $secret_key = 'your-secret-key-here-change-this';
+    private $secret_key = 'this_is_a_secret_key_12345';
     
     public function __construct($db) {
         $this->db = $db;
@@ -1741,20 +1734,146 @@ class Auth {
         return base64_decode(strtr($data, '-_', '+/'));
     }
 }
+
+// สร้างรหัสผ่านด้วย password_hash
+// $password = '123456';
+// $hashedPassword = password_hash($password, PASSWORD_DEFAULT);
+// echo $hashedPassword;
+
+// ทดสอบการทำงานของคลาส Auth
+// $database = new Database();
+// $db =$database->connect();
+// $auth = new Auth($db);
+
+// $user = $auth->login('samit', '123456');
+
+// if ($user) {
+//     echo "Login successful!<br>";
+//     echo "Token: " . $user['token'];
+// } else {
+//     echo "Login failed!";
+// }
+```
+### api/auth/register.php
+
+```php
+<?php
+
+header('Access-Control-Allow-Methods: POST');
+
+require_once '../../helpers/cors.php';
+require_once '../../config/database.php';
+require_once '../../helpers/auth.php';
+require_once '../../helpers/response.php';
+
+// ตรวจสอบ HTTP Method
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    error('Method Not Allowed. Use POST method.', null, 405);
+}
+
+// รับข้อมูล JSON
+$data = json_decode(file_get_contents('php://input'), true);
+
+// Validate ข้อมูลที่จำเป็น
+if (!$data || !isset($data['username']) || !isset($data['password']) || !isset($data['email'])) {
+    error('Username, email and password are required');
+}
+
+// Validate email format
+if (!filter_var($data['email'], FILTER_VALIDATE_EMAIL)) {
+    error('Invalid email format');
+}
+
+// Validate password length
+if (strlen($data['password']) < 6) {
+    error('Password must be at least 6 characters');
+}
+
+try {
+    // เชื่อมต่อ database
+    $database = new Database();
+    $db = $database->connect();
+    
+    // ตรวจสอบว่า username หรือ email ซ้ำหรือไม่
+    $checkQuery = "SELECT id FROM users WHERE username = :username OR email = :email LIMIT 1";
+    $checkStmt = $db->prepare($checkQuery);
+    $checkStmt->bindParam(':username', $data['username']);
+    $checkStmt->bindParam(':email', $data['email']);
+    $checkStmt->execute();
+    
+    if ($checkStmt->fetch()) {
+        error('Username or email already exists', null, 409);
+    }
+    
+    // Hash password
+    $hashedPassword = password_hash($data['password'], PASSWORD_DEFAULT);
+    
+    // กำหนด role (default: user)
+    $role = isset($data['role']) && in_array($data['role'], ['user', 'admin']) ? $data['role'] : 'user';
+    
+    // Insert user ใหม่
+    $insertQuery = "INSERT INTO users (username, email, password, full_name, role) 
+                    VALUES (:username, :email, :password, :full_name, :role)";
+
+    $insertStmt = $db->prepare($insertQuery);
+    $insertStmt->bindParam(':username', $data['username']);
+    $insertStmt->bindParam(':email', $data['email']);
+    $insertStmt->bindParam(':password', $hashedPassword);
+    $insertStmt->bindParam(':full_name', $data['full_name']);
+    $insertStmt->bindParam(':role', $role);
+    
+    if ($insertStmt->execute()) {
+        $userId = $db->lastInsertId();
+        
+        // สร้าง token สำหรับ user ใหม่
+        $auth = new Auth($db);
+        $loginResult = $auth->login($data['username'], $data['password']);
+        
+        success('User registered successfully', [
+            'user' => [
+                'id' => $userId,
+                'username' => $data['username'],
+                'email' => $data['email'],
+                'full_name' => $data['full_name'],
+                'role' => $role
+            ],
+            'token' => $loginResult['token']
+        ], 201);
+    } else {
+        error('Failed to register user', null, 500);
+    }
+    
+} catch (Exception $e) {
+    error('Registration failed: ' . $e->getMessage(), null, 500);
+}
+
+// ตัวอย่าง Payload สำหรับลงทะเบียน
+/*
+{
+    "username": "newuser",
+    "email": "newuser@example.com",
+    "password": "password123",
+    "full_name": "New User",
+    "role": "user"
+}
+*/
 ```
 
 ### api/auth/login.php
 
 ```php
 <?php
-header('Content-Type: application/json');
-header('Access-Control-Allow-Origin: *');
 header('Access-Control-Allow-Methods: POST');
-header('Access-Control-Allow-Headers: Content-Type');
 
+require_once '../../helpers/cors.php';
 require_once '../../config/database.php';
 require_once '../../helpers/auth.php';
 require_once '../../helpers/response.php';
+
+// ตรวจสอบ HTTP Method
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    error('Method Not Allowed. Use POST method.', null, 405);
+}
 
 // รับข้อมูล
 $data = json_decode(file_get_contents('php://input'), true);
@@ -1781,6 +1900,123 @@ try {
 } catch (Exception $e) {
     error('Login failed', null, 500);
 }
+
+// ตัวอย่าง Payload สำหรับเข้าสู่ระบบ
+/*
+{
+    "username": "johndoe",
+    "password": "yourpassword"
+}
+*/
+```
+
+### ทดสอบ Authentication API
+
+#### 1. Register User (สมัครสมาชิก)
+
+**Postman:**
+```
+Method: POST
+URL: http://localhost:8000/api/auth/register
+Headers:
+  Content-Type: application/json
+
+Body (raw JSON):
+{
+    "username": "john_doe",
+    "email": "john@example.com",
+    "password": "password123",
+    "role": "user"
+}
+```
+
+**cURL:**
+```bash
+curl -X POST "http://localhost:8000/api/auth/register" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "username": "john_doe",
+    "email": "john@example.com",
+    "password": "password123"
+  }'
+```
+
+**Response (Success):**
+```json
+{
+    "success": true,
+    "message": "User registered successfully",
+    "data": {
+        "user": {
+            "id": 1,
+            "username": "john_doe",
+            "email": "john@example.com",
+            "role": "user"
+        },
+        "token": "eyJ0eXAiOiJKV1QiLCJhbGc..."
+    }
+}
+```
+
+#### 2. Login (เข้าสู่ระบบ)
+
+**Postman:**
+```
+Method: POST
+URL: http://localhost:8000/api/auth/login
+Headers:
+  Content-Type: application/json
+
+Body (raw JSON):
+{
+    "username": "john_doe",
+    "password": "password123"
+}
+```
+
+**cURL:**
+```bash
+curl -X POST "http://localhost:8000/api/auth/login" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "username": "john_doe",
+    "password": "password123"
+  }'
+```
+
+**Response (Success):**
+```json
+{
+    "success": true,
+    "message": "Login successful",
+    "data": {
+        "user": {
+            "id": 1,
+            "username": "john_doe",
+            "email": "john@example.com",
+            "role": "user"
+        },
+        "token": "eyJ0eXAiOiJKV1QiLCJhbGc..."
+    }
+}
+```
+
+#### 3. ใช้ Token เพื่อเข้าถึง Protected API
+
+**Postman:**
+```
+Method: GET
+URL: http://localhost:8000/api/products
+Headers:
+  Content-Type: application/json
+  Authorization: Bearer eyJ0eXAiOiJKV1QiLCJhbGc...
+```
+
+**cURL:**
+```bash
+curl -X GET "http://localhost:8000/api/products" \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer eyJ0eXAiOiJKV1QiLCJhbGc..."
 ```
 
 ### Middleware สำหรับตรวจสอบ Authentication
@@ -1790,22 +2026,25 @@ try {
 ```php
 <?php
 
-require_once __DIR__ . '/../helpers/auth.php';
+require_once __DIR__ . '/../helpers/auth.php'; // __DIR__ หมายถึงไดเรกทอรีปัจจุบัน
 require_once __DIR__ . '/../helpers/response.php';
 
+// ฟังชันสำหรับตรวจสอบ authentication
 function authenticate($db) {
     $auth = new Auth($db);
     
-    // ดึง token
+    // ดึง token ที่ส่งมาใน header
     $token = $auth->getBearerToken();
     
+    // ตรวจสอบว่ามี token หรือไม่
     if (!$token) {
         unauthorized('Access token is missing');
     }
     
-    // ตรวจสอบ token
+    // ตรวจสอบ token และดึงข้อมูล user
     $user = $auth->validateToken($token);
     
+    // ตรวจสอบว่า token ถูกต้องหรือไม่
     if (!$user) {
         unauthorized('Invalid or expired token');
     }
@@ -1813,6 +2052,7 @@ function authenticate($db) {
     return $user;
 }
 
+// ฟังชันเสริมสำหรับตรวจสอบสิทธิ์ admin
 function requireAdmin($user) {
     if ($user['role'] !== 'admin') {
         error('Admin access required', null, 403);
@@ -1820,25 +2060,270 @@ function requireAdmin($user) {
 }
 ```
 
-### ตัวอย่างการใช้งาน Authentication
+### การใช้ Authentication ป้องกัน API
+**api/products/index.php**
 
 ```php
 <?php
-require_once '../../middleware/authenticate.php';
+
+header('Access-Control-Allow-Methods: GET, POST');
+
+require_once '../../helpers/cors.php';
 require_once '../../config/database.php';
+require_once '../../models/Product.php';
+require_once '../../helpers/response.php';
+require_once '../../middleware/authenticate.php';
 
 // เชื่อมต่อ database
 $database = new Database();
 $db = $database->connect();
 
-// ตรวจสอบ authentication
+// สร้าง object
+$product = new Product($db);
+
+// รับ HTTP method
+$method = $_SERVER['REQUEST_METHOD'];
+
+switch ($method) {
+    case 'GET':
+        // ดึงข้อมูลทั้งหมด (ไม่ต้อง login)
+        handleGetAll($product);
+        break;
+        
+    case 'POST':
+        // สร้างข้อมูลใหม่ (ต้อง login)
+        $user = authenticate($db);
+        handleCreate($product, $user);
+        break;
+        
+    default:
+        error('Method not allowed', null, 405);
+}
+
+/**
+ * GET - ดึงสินค้าทั้งหมด
+ */
+function handleGetAll($product) {
+    // รับ query parameters
+    $page = isset($_GET['page']) ? (int)$_GET['page'] : 1;
+    $limit = isset($_GET['limit']) ? (int)$_GET['limit'] : 10;
+    $search = isset($_GET['search']) ? $_GET['search'] : '';
+    
+    // ถ้ามีการค้นหา
+    if (!empty($search)) {
+        $products = $product->search($search);
+        success('Products found', [
+            'products' => $products,
+            'total' => count($products)
+        ]);
+        return;
+    }
+    
+    // ดึงข้อมูลแบบแบ่งหน้า
+    $products = $product->getAll($page, $limit);
+    $total = $product->count();
+    
+    success('Products retrieved successfully', [
+        'products' => $products,
+        'pagination' => [
+            'current_page' => $page,
+            'per_page' => $limit,
+            'total' => $total,
+            'total_pages' => ceil($total / $limit)
+        ]
+    ]);
+}
+
+/**
+ * POST - สร้างสินค้าใหม่ (ต้อง login)
+ */
+function handleCreate($product, $user) {
+    // รับข้อมูล JSON
+    $data = json_decode(file_get_contents('php://input'), true);
+    
+    if (!$data) {
+        error('Invalid JSON data');
+        return;
+    }
+    
+    // กำหนดค่า
+    $product->name = $data['name'] ?? '';
+    $product->description = $data['description'] ?? '';
+    $product->price = $data['price'] ?? 0;
+    $product->category = $data['category'] ?? '';
+    $product->stock = $data['stock'] ?? 0;
+    $product->image = $data['image'] ?? '';
+    
+    // Validate
+    $errors = $product->validate();
+    if (!empty($errors)) {
+        validationError($errors);
+        return;
+    }
+    
+    // สร้าง
+    if ($product->create()) {
+        success('Product created successfully', [
+            'id' => $product->id,
+            'name' => $product->name,
+            'price' => $product->price,
+            'created_by' => $user['username'] // เพิ่มข้อมูลผู้สร้าง
+        ], 201);
+    } else {
+        error('Failed to create product', null, 500);
+    }
+}
+
+// ตัวอย่าง payload JSON สำหรับสร้างสินค้าใหม่
+/*
+{
+    "name": "JBL Speaker",
+    "description": "High quality portable speaker",
+    "price": 29.99,
+    "category": "Electronics",
+    "stock": 12,
+    "image": "http://example.com/images/sample-product.jpg"
+}
+*/
+```
+
+**api/products/update.php**
+
+```php
+<?php
+
+header('Access-Control-Allow-Methods: PUT, PATCH');
+
+require_once '../../helpers/cors.php';
+require_once '../../config/database.php';
+require_once '../../models/Product.php';
+require_once '../../helpers/response.php';
+require_once '../../middleware/authenticate.php';
+
+// ตรวจสอบ HTTP method - ต้องเป็น PUT หรือ PATCH เท่านั้น
+if ($_SERVER['REQUEST_METHOD'] !== 'PUT' && $_SERVER['REQUEST_METHOD'] !== 'PATCH') {
+    error('Method not allowed', null, 405);
+}
+
+// เชื่อมต่อ database
+$database = new Database();
+$db = $database->connect();
+
+// ✅ ตรวจสอบ Authentication (ต้อง login)
 $user = authenticate($db);
 
-// ตรวจสอบว่าเป็น admin (ถ้าต้องการ)
+// สร้าง object
+$product = new Product($db);
+
+// รับ ID จาก query string
+$id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
+
+if ($id <= 0) {
+    error('Invalid product ID');
+}
+
+// ตรวจสอบว่ามีสินค้าหรือไม่
+if (!$product->getById($id)) {
+    notFound('Product not found');
+}
+
+// รับข้อมูล JSON
+$data = json_decode(file_get_contents('php://input'), true);
+
+if (!$data) {
+    error('Invalid JSON data');
+}
+
+// กำหนดค่า
+$product->name = $data['name'] ?? $product->name;
+$product->description = $data['description'] ?? $product->description;
+$product->price = $data['price'] ?? $product->price;
+$product->category = $data['category'] ?? $product->category;
+$product->stock = $data['stock'] ?? $product->stock;
+$product->image = $data['image'] ?? $product->image;
+
+// Validate
+$errors = $product->validate();
+if (!empty($errors)) {
+    validationError($errors);
+}
+
+// แก้ไข
+if ($product->update()) {
+    success('Product updated successfully', [
+        'id' => $product->id,
+        'name' => $product->name,
+        'price' => $product->price,
+        'updated_by' => $user['username'] // เพิ่มข้อมูลผู้แก้ไข
+    ]);
+} else {
+    error('Failed to update product', null, 500);
+}
+
+// ตัวอย่าง Payload สำหรับทดสอบผ่าน Postman หรือ curl
+/*
+{
+    "name": "Updated Product Name",
+    "description": "Updated description",
+    "price": 29.99,
+    "category": "Updated Category",
+    "stock": 50,
+    "image": "updated_image.jpg"
+}
+*/
+```
+
+**api/products/delete.php**
+
+```php
+<?php
+
+header('Access-Control-Allow-Methods: DELETE');
+
+require_once '../../helpers/cors.php';
+require_once '../../config/database.php';
+require_once '../../models/Product.php';
+require_once '../../helpers/response.php';
+require_once '../../middleware/authenticate.php';
+
+// ตรวจสอบ HTTP method - ต้องเป็น DELETE เท่านั้น
+if ($_SERVER['REQUEST_METHOD'] !== 'DELETE') {
+    error('Method not allowed', null, 405);
+}
+
+// เชื่อมต่อ database
+$database = new Database();
+$db = $database->connect();
+
+// ✅ ตรวจสอบ Authentication (ต้อง login)
+$user = authenticate($db);
+
+// 🔒 ถ้าต้องการให้เฉพาะ admin ลบได้ เพิ่มบรรทัดนี้
 // requireAdmin($user);
 
-// ดำเนินการต่อ...
-// $user['user_id'] คือ ID ของ user ที่ login
+// สร้าง object
+$product = new Product($db);
+
+// รับ ID จาก query string
+$id = isset($_GET['id']) ? (int)$_GET['id'] : 0;
+
+if ($id <= 0) {
+    error('Invalid product ID');
+}
+
+// ตรวจสอบว่ามีสินค้าหรือไม่
+if (!$product->getById($id)) {
+    notFound('Product not found');
+}
+
+// ลบ (Soft Delete)
+if ($product->delete()) {
+    success('Product deleted successfully', [
+        'deleted_by' => $user['username'] // เพิ่มข้อมูลผู้ลบ
+    ], 200);
+} else {
+    error('Failed to delete product', null, 500);
+}
 ```
 
 ---
@@ -1920,30 +2405,6 @@ $_SESSION['requests'][] = $current_time;
 ```
 
 ### 2. Code Organization
-
-#### ใช้ Autoloading
-
-**composer.json**
-```json
-{
-    "autoload": {
-        "psr-4": {
-            "App\\": "src/"
-        }
-    }
-}
-```
-
-**ใช้งาน:**
-```php
-<?php
-require_once __DIR__ . '/vendor/autoload.php';
-
-use App\Models\Product;
-use App\Controllers\ProductController;
-
-$product = new Product($db);
-```
 
 #### แยก Configuration
 
@@ -2178,5 +2639,5 @@ RewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
 ---
 
 **สร้างโดย:** คู่มือ REST API ด้วย Vanilla PHP
-**อัพเดทล่าสุด:** 2024
+**อัพเดทล่าสุด:** 2025
 **เพิ่มเติม:** การตั้งค่า .htaccess และ Clean URLs

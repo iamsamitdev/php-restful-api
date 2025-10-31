@@ -6,6 +6,7 @@ require_once '../../helpers/cors.php';
 require_once '../../config/database.php';
 require_once '../../models/Product.php';
 require_once '../../helpers/response.php';
+require_once '../../middleware/authenticate.php';
 
 // เชื่อมต่อ database
 $database = new Database();
@@ -19,11 +20,15 @@ $method = $_SERVER['REQUEST_METHOD'];
 
 switch ($method) {
     case 'GET':
+        // เรียกใช้ authentication
+        $user = authenticate($db);
         // ดึงข้อมูลทั้งหมด
         handleGetAll($product);
         break;
         
     case 'POST':
+        // เรียกใช้ authentication
+        $user = authenticate($db);
         // สร้างข้อมูลใหม่
         handleCreate($product);
         break;
